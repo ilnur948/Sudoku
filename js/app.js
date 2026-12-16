@@ -346,4 +346,176 @@ function newGame(level) {
     try {
       solution = Array.from({ length: 9 }, () => Array(9).fill(0));
       generateSolution(solution);
-      puzzle
+      puzzle = makePuzzle(solution, LEVELS[level].holes);
+      fixed = puzzle.map(row => row.map(v => v !== 0));
+      notes = Array.from({ length: 9 }, () => Array.from({ length: 9 }, () => new Set()));
+      errors = findErrors(puzzle, fixed);
+
+      // если пазл получился с меньшим числом дырок — не страшно
+      update();
+      startTimer();
+      saveProgressNow();
+    } catch (e) {
+      console.error(e);
+      messageEl.textContent = 'Ошибка генерации. Попробуйте ещё раз.';
+    } finally {
+      loadingEl.hidden = true;
+    }
+  }, 20);
+}
+
+// ===== UI: меню и настройки =====
+function openMenu() { menuEl.classList.add('open'); }
+function closeMenu() { menuEl.classList.remove('open'); }
+
+document.getElementById('menuBtn').addEventListener('click', () => {
+  menuEl.classList.toggle('open');
+});
+
+document.querySelectorAll('#levels button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#levels button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    newGame(btn.dataset.level);
+    closeMenu();
+  });
+});
+
+document.getElementById('autoNotesBtn').addEventListener('click', () => {
+  autoNotes();
+  closeMenu();
+});
+
+document.getElementById('checkBtn').addEventListener('click', () => {
+  checkSolution();
+  closeMenu();
+});
+
+document.getElementById('newGameBtn').addEventListener('click', () => {
+  newGame(currentLevel);
+  closeMenu();
+});
+
+document.getElementById('resetProgressBtn').addEventListener('click', () => {
+  if (confirm('Сбросить сохранённый прогресс и начать заново?')) {
+    clearState();
+    newGame(currentLevel);
+    closeMenu();
+  }
+});
+
+// ===== Тёмная тема =====
+function applyTheme(theme) {
+  if (theme === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+  else if (theme === 'light') document.documentElement.setAttribute('data-theme', 'light');
+  else document.documentElement.removeAttribute('data-theme');
+}
+
+darkToggle.addEventListener('change', () => {
+  const theme = darkToggle.checked ? 'dark' : 'light';
+  applyTheme(theme);
+  saveSettings({ theme });
+});
+
+// ===== Обновления =====
+let pendingWorker = null;
+
+document.getElementById('checkUpdateBtn').addEventListener('click', async () => {
+  const res = await checkForUpdates();
+  if (res.status === 'update-found') {
+    pendingWorker = res.worker;
+    if (confirm('Доступно обновление. Перезагрузить сейчас?')) {
+      applyUpdate();
+    }
+  } else if (res.status === 'up-to-date') {
+    alert('У вас последняя версия.');
+  } else if (res.status === 'offline') {
+    alert('Нет соединения — проверка невозможна.');
+  } else {
+    alert('Service Worker не зарегистрирован.');
+  }
+  closeMenu();
+});
+
+// ===== Numpad =====
+for (let n = 1; n <= 9; n++) {
+  const btn = document.createElement('button');
+  btn.dataset.num = n;
+  btn.innerHTML = `${n}<small>9</small>`;
+  btn.addEventListener('click', () => input(n));
+  numpadEl.appendChild(btn);
+}
+
+// ===== Клавиатура =====
+document.addEventListener('keydown', (e) => {
+  if (e.key >= '1' && e.key <= '9') { input(Number(e.key)); e.preventDefault(); }
+  else if (e.key === 'Backspace' || e.key === 'Delete' || e.key === '0') { erase(); e.preventDefault(); }
+  else if (e.key === 'z' && (e.ctrlKey || e.metaKey)) { undo(); e.preventDefault(); }
+  else if (e.key === 'n' || e.key === 'N') {
+    noteMode = !noteMode;
+    document.getElementById('noteBtn').classList.toggle('active', noteMode);
+  }
+});
+
+// ===== Кнопки инструментов =====
+const noteBtn = document.getElementById('noteBtn');
+noteBtn.addEventListener('click', () => {
+  noteMode = !noteMode;
+  noteBtn.classList.toggle('active', noteMode);
+});
+
+document.getElementById('eraseBtn').addEventListener('click', erase);
+document.getElementById('undoBtn').addEventListener('click', undo);
+
+// ===== События жизненного цикла =====
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    stopTimer();
+    saveProgressNow();
+  } else {
+    if (!gameWon) startTimer();
+  }
+});
+
+window.addEventListener('pagehide', saveProgressNow);
+window.addEventListener('beforeunload', saveProgressNow);
+
+// ===== Индикатор онлайна =====
+window.addEventListener('online', () => {
+  if (pendingWorker) updateBadge.hidden = false;
+});
+window.addEventListener('offline', () => {
+  // можно показать тост
+});
+
+// ===== Инициализация =====
+initSW({
+  onUpdateAvailable: (w) => {
+    pendingWorker = w;
+    updateBadge.hidden = false;
+  },
+  onOfflineReady: () => {
+    // опционально: показать тост "Готово к оффлайну"
+  }
+});
+
+function init() {
+  const settings = loadSettings();
+  if (settings.theme) {
+    darkToggle.checked = settings.theme === 'dark';
+    applyTheme(settings.theme);
+  }
+
+  buildBoard();
+  renderTimer();
+
+  if (!restoreProgress()) {
+    // нет сохранения — новая игра
+    newGame(currentLevel);
+  } else {
+    update();
+    updateUndoBtn();
+  }
+}
+
+init();
